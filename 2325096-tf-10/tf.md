@@ -1,0 +1,7 @@
+Nome: Eloísa Brandão
+RA: 2325096
+GitHub: https://github.com/brandelas
+
+Armadilha do dispatch: o `dispatch` do `createJob` abria a conexão com o RabbitMQ, publicava o job na fila e, no `finally`, chamava `rabbit.close()`. Num comando ou num script isso é o certo, porque a conexão foi aberta só para aquele envio. Só que o módulo `rabbit` é um singleton: dentro do `_websocket.js` a conexão já está aberta, assinando o exchange `notifications` (e agora também o `results`). Quando um Event chamava `SaveMessageJob.dispatch(...)` ou `ProcessChatImageJob.dispatch(...)`, o `close()` derrubava essa conexão compartilhada: o servidor parava de receber as mensagens do exchange e o chat ficava mudo para todo mundo. A correção é fechar só a conexão que o próprio `dispatch` abriu: antes do `connect`, o `dispatch` guarda `const wasConnected = rabbit.isConnected()`, e no `finally` só chama `rabbit.close()` se `wasConnected` for `false`. No websocket (e no worker) a conexão já existia, então ela continua aberta; num comando avulso, ela é aberta e fechada pelo `dispatch`, como antes. Essa versão já está no `src/utils/job.js` do `main` atualizado, e o `ChatImageEvent` deste TF depende dela para lançar o job na fila `images` sem derrubar o chat.
+
+Miniatura: o `sharp` não foi instalado, então o `ProcessChatImageJob` simula o processamento pesado com uma espera de 3 s (como o enunciado permite) e devolve a própria imagem (já limitada a 500 KB) como `thumb`; o tamanho de miniatura na tela vem do CSS do `<img>`.
