@@ -248,11 +248,30 @@ services:
       - public-volume:/var/www
       - ./aulas:/var/www/aulas
       - ./src/logs/nginx:/var/log/nginx
+      - ./docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template   # bind mount: editar e reiniciar, sem rebuild
     depends_on:
       - nodeweb-container
       - nodewebsocket-container
     networks:
-      - edge-network   # só a borda: não enxerga o banco
+      edge-network:   # só a borda: não enxerga o banco
+        aliases:
+          - nginx_host   # o exporter lê o stub_status em http://nginx_host:8081/stub_status
+
+  #NGINX EXPORTER: lê o stub_status do nginx (edge-network) e expõe /metrics para o Prometheus (data-network)
+  # Sem "ports:": ninguém de fora precisa dele, só as duas redes
+  nginxexporter-container:
+    image: nginx/nginx-prometheus-exporter:1.4
+    restart: unless-stopped
+    command: ["--nginx.scrape-uri=http://nginx_host:8081/stub_status"]
+    depends_on:
+      - nginx-container
+    networks:
+      edge-network:   # alcança o nginx (que só está na borda)
+        aliases:
+          - nginxexporter_host
+      data-network:   # é alcançado pelo Prometheus (que só está nos dados): a ponte entre as duas redes
+        aliases:
+          - nginxexporter_host
 
   #POSTGRES
   postgres-container:
@@ -325,6 +344,7 @@ services:
     restart: unless-stopped
     depends_on:
       - nodeweb-container
+      - nginxexporter-container
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"   # a interface do Prometheus (Status > Targets mostra o nodeweb)
     volumes:
