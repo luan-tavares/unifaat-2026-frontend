@@ -23,6 +23,6 @@ export const httpDuration = new Histogram({
 export const cacheRequests = new Counter({
     name: 'cache_requests_total',
     help: 'Consultas ao cache do relatório, por resultado (hit ou miss)',
-    labelNames: ['result'],
+    labelNames: ['result', 'endpoint'],
     registers: [register]
 })

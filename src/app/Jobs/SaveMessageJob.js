@@ -1,5 +1,6 @@
 import { createJob } from '../../utils/job.js'
 import MessageModel from '../Models/MessageModel.js'
+import { invalidateChatReports } from '../Services/ChatReportCache.js'
 
 /**
  * Fila save-message. Disparado pelo Event chat:message do websocket: o websocket só distribui a mensagem
@@ -11,6 +12,7 @@ export default createJob({
         const { ip, name, message, sentAt } = payload
 
         await MessageModel.create({ ip, name, message, date: new Date(sentAt) })
+        await invalidateChatReports()
 
         console.log(`Mensagem de ${name} (${ip}) salva no Postgres`)
     }

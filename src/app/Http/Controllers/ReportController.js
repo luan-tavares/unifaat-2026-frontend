@@ -2,7 +2,7 @@ import redis from '../../../database/connections/redis.js'
 import ChatReportService from '../../Services/ChatReportService.js'
 import { cacheRequests } from '../../../utils/metrics.js'
 
-const CACHE_KEY = 'report:chat-ranking'
+import { RANKING_CACHE_KEY } from '../../Services/ChatReportCache.js'
 const CACHE_TTL_SECONDS = 30
 
 /**
@@ -16,10 +16,10 @@ export default async function ReportController(request, response) {
         const isCacheOn = (await redis.get('cache:ativo')) === '1'
 
         if (isCacheOn) {
-            const cached = await redis.get(CACHE_KEY)
+            const cached = await redis.get(RANKING_CACHE_KEY)
 
             if (cached) {
-                cacheRequests.inc({ result: 'hit' })
+                cacheRequests.inc({ result: 'hit', endpoint: 'chat_ranking' })
                 response.set('X-Cache', 'HIT')
                 return response.json(JSON.parse(cached))
             }
@@ -28,10 +28,10 @@ export default async function ReportController(request, response) {
         const ranking = await ChatReportService.ranking()
 
         if (isCacheOn) {
-            await redis.set(CACHE_KEY, JSON.stringify(ranking), CACHE_TTL_SECONDS)
+            await redis.set(RANKING_CACHE_KEY, JSON.stringify(ranking), CACHE_TTL_SECONDS)
         }
 
-        cacheRequests.inc({ result: 'miss' })
+        cacheRequests.inc({ result: 'miss', endpoint: 'chat_ranking' })
         response.set('X-Cache', 'MISS')
         return response.json(ranking)
     } catch (error) {
