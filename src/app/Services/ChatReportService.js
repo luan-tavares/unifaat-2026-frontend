@@ -17,5 +17,19 @@ export default {
               LIMIT 10`,
             { type: QueryTypes.SELECT }
         )
+    },
+
+    /**
+     * TF11: as 10 últimas mensagens do chat (GET /api/mensagens/recentes), da mais nova para a mais antiga.
+     * Não devolve o ip: o endpoint é público.
+     */
+    async recentMessages() {
+        return sequelize.query(
+            `SELECT id, name, message, date
+               FROM messages
+              ORDER BY date DESC
+              LIMIT 10`,
+            { type: QueryTypes.SELECT }
+        )
     }
 }
