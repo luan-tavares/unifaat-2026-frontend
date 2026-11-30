@@ -1,23 +1,20 @@
+import { randomUUID } from 'node:crypto'
 import { createEvent } from '../../../utils/event.js'
+import { isChatRoom } from '../../../utils/chatRoom.js'
 
-/**
- * Chat: o client entra na sala e diz o nome (chat:join), logo depois de o túnel abrir.
- * O nome fica no próprio socket (socket.data), a presença é publicada para as outras réplicas e a sala é avisada (chat:joined).
- */
 export default createEvent({
     name: 'chat:join',
-    handle: async (payload, context) => {
+    handle: async (payload, { socket, notify, presence }) => {
         const name = String(payload?.name ?? '').trim().slice(0, 30)
+        const room = payload?.room
+        if (!name || !isChatRoom(room) || socket.data.room === room) return
 
-        if (!name) {
-            return
-        }
-
-        context.socket.data.name = name
-
-        await context.presence.publish()
-
-        // "fulano entrou na sala": vai pelo exchange, então chega a quem está em qualquer réplica
-        await context.notify('chat:joined', { name, sentAt: Date.now() })
+        const previous = socket.data.room
+        if (previous) await socket.leave(previous)
+        socket.data.name = name
+        socket.data.room = room
+        await socket.join(room)
+        await presence.publish()
+        await notify('chat:joined', { id: randomUUID(), userId: socket.id, name, room, sentAt: Date.now() })
     }
 })

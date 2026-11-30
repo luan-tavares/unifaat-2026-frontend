@@ -1,237 +1,308 @@
 import { useEffect, useRef, useState } from "react"
-import type { FormEvent, MouseEvent } from "react"
+import type { ChangeEvent, FormEvent } from "react"
 import { io } from "socket.io-client"
 import type { Socket } from "socket.io-client"
-import type { ChatFeedItem, ChatJoin, ChatMessage, OnlineUser } from "../types/chat"
+import type { ChatFeedItem, ChatImage, ChatMember, ChatMessage, ChatNotice, OnlineUser, Room } from "../types/chat"
 import { LoadButton } from "./LoadButton"
 
-// Os botões de reação: clicar manda o emoji como mensagem
-const EMOJIS = [
-    { emoji: "🔥", label: "fogo" },
-    { emoji: "💣", label: "bomba" },
-    { emoji: "😉", label: "piscar" },
-    { emoji: "💧", label: "água" },
-    { emoji: "🎉", label: "festa" },
-]
+const ROOMS: Room[] = ["geral", "dev"]
+const EMOJIS = ["😀", "👍", "❤️", "🎉", "👋"]
+const MAX_IMAGE_BYTES = 500 * 1024
+const IMAGE_TYPE = /^image\/(?:png|jpe?g|gif|webp|avif)$/
+const time = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" })
 
-function formatTime(sentAt: number): string {
-    return new Date(sentAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
-}
-
-// O chat (sem login): primeiro o nome, depois a sala. As mensagens chegam pelo túnel WebSocket
-// (nginx → websocket → RabbitMQ) e o React só mostra o estado.
 export function ChatApp() {
     const [nameDraft, setNameDraft] = useState("")
     const [name, setName] = useState("")
-    const [isJoined, setIsJoined] = useState(false)
-    const [feed, setFeed] = useState<ChatFeedItem[]>([])
+    const [room, setRoom] = useState<Room>("geral")
     const [text, setText] = useState("")
     const [isConnected, setIsConnected] = useState(false)
     const [online, setOnline] = useState<OnlineUser[]>([])
-
-    // Referências: o socket vive no heap (não renderiza) e o fim da lista é um elemento do HTML
+    const [feed, setFeed] = useState<ChatFeedItem[]>([])
+    const [typing, setTyping] = useState<Record<string, ChatMember>>({})
+    const [imageError, setImageError] = useState("")
+    const [ownId, setOwnId] = useState("")
     const socketRef = useRef<Socket | null>(null)
+    const roomRef = useRef<Room>("geral")
     const listRef = useRef<HTMLDivElement>(null)
+    const lastTyping = useRef(0)
+    const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+    const visibleFeed = feed.filter(item => item.entry.room === room)
 
-    // Efeito 1: depois de entrar na sala, abre o túnel; a limpeza fecha a conexão
     useEffect(() => {
-        if (!isJoined) {
-            return
-        }
+        if (!name) return
 
-        // Só WebSocket (sem polling): o nginx reparte as conexões entre as réplicas sem precisar de sticky
         const socket = io({ transports: ["websocket"] })
-
-        // Ao conectar (e ao reconectar) o client diz o nome: o servidor guarda no socket e publica a presença
-        const aoConectar = () => {
-            setIsConnected(true)
-            socket.emit("chat:join", { name })
-        }
-        const aoDesconectar = () => setIsConnected(false)
-        const aoReceber = (message: ChatMessage) => setFeed(current => [...current, { kind: "message", message }])
-        const aoEntrarAlguem = (join: ChatJoin) => setFeed(current => [...current, { kind: "join", join }])
-        const aoReceberOnline = (users: OnlineUser[]) => setOnline(users)
-
-        socket.on("connect", aoConectar)
-        socket.on("disconnect", aoDesconectar)
-        socket.on("chat:message", aoReceber)
-        socket.on("chat:joined", aoEntrarAlguem)
-        socket.on("presence:list", aoReceberOnline)
-
+        const timers = typingTimers.current
         socketRef.current = socket
 
-        return () => {
-            socket.off("connect", aoConectar)
-            socket.off("disconnect", aoDesconectar)
-            socket.off("chat:message", aoReceber)
-            socket.off("chat:joined", aoEntrarAlguem)
-            socket.off("presence:list", aoReceberOnline)
-            socket.disconnect()
+        function clearTyping(id: string) {
+            clearTimeout(timers.get(id))
+            timers.delete(id)
+            setTyping(current => {
+                const next = { ...current }
+                delete next[id]
+                return next
+            })
         }
-    }, [isJoined, name])
 
-    // Efeito 2: depois de a tela atualizar com a mensagem nova, rola só a caixa do chat até o fim
-    // (scrollIntoView rolaria a janela inteira, por isso rolamos o próprio container)
+        function add(item: ChatFeedItem) {
+            setFeed(current => [...current, item])
+        }
+
+        function connected() {
+            setOwnId(socket.id ?? "")
+            setIsConnected(true)
+            socket.emit("chat:join", { name, room: roomRef.current })
+        }
+
+        function disconnected() {
+            setIsConnected(false)
+            timers.forEach(timer => clearTimeout(timer))
+            timers.clear()
+            setTyping({})
+        }
+
+        function receiveTyping(member: ChatMember) {
+            if (member.userId === socket.id || member.room !== roomRef.current) return
+            clearTimeout(timers.get(member.userId))
+            setTyping(current => ({ ...current, [member.userId]: member }))
+            timers.set(member.userId, setTimeout(() => clearTyping(member.userId), 3000))
+        }
+
+        function receiveMessage(entry: ChatMessage) {
+            clearTyping(entry.userId)
+            add({ kind: "message", entry })
+        }
+
+        function receiveJoin(entry: ChatNotice) { add({ kind: "join", entry }) }
+        function receiveLeave(entry: ChatNotice) {
+            clearTyping(entry.userId)
+            add({ kind: "leave", entry })
+        }
+        function receiveImage(entry: ChatImage) {
+            clearTyping(entry.userId)
+            add({ kind: "image", entry })
+        }
+
+        socket.on("connect", connected)
+        socket.on("disconnect", disconnected)
+        socket.on("presence:list", setOnline)
+        socket.on("chat:typing", receiveTyping)
+        socket.on("chat:message", receiveMessage)
+        socket.on("chat:joined", receiveJoin)
+        socket.on("chat:left", receiveLeave)
+        socket.on("chat:image", receiveImage)
+
+        return () => {
+            socket.off("connect", connected)
+            socket.off("disconnect", disconnected)
+            socket.off("presence:list", setOnline)
+            socket.off("chat:typing", receiveTyping)
+            socket.off("chat:message", receiveMessage)
+            socket.off("chat:joined", receiveJoin)
+            socket.off("chat:left", receiveLeave)
+            socket.off("chat:image", receiveImage)
+            socket.disconnect()
+            socketRef.current = null
+            timers.forEach(timer => clearTimeout(timer))
+            timers.clear()
+        }
+    }, [name])
+
     useEffect(() => {
         const list = listRef.current
-        if (!list) return
-        list.scrollTo({ top: list.scrollHeight, behavior: "smooth" })
-    }, [feed])
+        if (list) list.scrollTop = list.scrollHeight
+    }, [feed, room])
 
-    // Entrar: guarda o nome e liga o efeito do túnel
-    function aoEntrar(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault()
-
-        const trimmed = nameDraft.trim()
-
-        if (!trimmed) {
-            return
-        }
-
-        setName(trimmed)
-        setIsJoined(true)
+    function clearTypingTimers() {
+        typingTimers.current.forEach(timer => clearTimeout(timer))
+        typingTimers.current.clear()
+        setTyping({})
+        lastTyping.current = 0
     }
 
-    // Enviar: emite pelo túnel e limpa o campo; a mensagem só aparece quando VOLTA do exchange
-    function aoEnviar(event: FormEvent<HTMLFormElement>) {
+    function handleJoin(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
+        if (!nameDraft.trim()) return
 
-        const trimmed = text.trim()
+        roomRef.current = "geral"
+        setRoom("geral")
+        setName(nameDraft.trim())
+    }
 
-        if (!trimmed || !isConnected) {
-            return
+    function handleSwitch(next: Room) {
+        return () => {
+            if (next === room || !socketRef.current?.connected) return
+            socketRef.current.emit("chat:leave", { name, room })
+            roomRef.current = next
+            setRoom(next)
+            clearTypingTimers()
+            setImageError("")
+            socketRef.current.emit("chat:join", { name, room: next })
         }
+    }
 
-        socketRef.current?.emit("chat:message", { name, text: trimmed })
+    function handleLeave() {
+        socketRef.current?.emit("chat:leave", { name, room })
+        clearTypingTimers()
+        setName("")
+        setText("")
+        setFeed([])
+        setOnline([])
+        setIsConnected(false)
+        setImageError("")
+    }
+
+    function handleText(event: ChangeEvent<HTMLInputElement>) {
+        const value = event.target.value
+        setText(value)
+        if (!value.trim() || !socketRef.current?.connected) return
+        const now = Date.now()
+        if (now - lastTyping.current < 1500) return
+        lastTyping.current = now
+        socketRef.current.emit("chat:typing", { name, room })
+    }
+
+    function sendText(value: string) {
+        if (!value || !socketRef.current?.connected) return
+        socketRef.current.emit("chat:message", { name, room, text: value })
+    }
+
+    function handleSend(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault()
+        if (!isConnected) return
+        sendText(text.trim())
         setText("")
     }
 
-    // Clique no emoji: o handler lê qual foi (data-emoji) e emite pelo túnel, igual ao envio do texto
-    function aoClicarEmoji(event: MouseEvent<HTMLButtonElement>) {
-        const emoji = event.currentTarget.dataset.emoji
+    function handleEmoji(emoji: string) { return () => sendText(emoji) }
 
-        if (!emoji || !isConnected) {
+    function handleImage(event: ChangeEvent<HTMLInputElement>) {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ""
+        if (!file || !socketRef.current?.connected) return
+        setImageError("")
+        if (file.size > MAX_IMAGE_BYTES) {
+            setImageError("A imagem deve ter até 500 KB.")
             return
         }
-
-        socketRef.current?.emit("chat:message", { name, text: emoji })
+        if (!IMAGE_TYPE.test(file.type)) {
+            setImageError("Escolha uma imagem PNG, JPEG, GIF, WebP ou AVIF.")
+            return
+        }
+        const socket = socketRef.current
+        const reader = new FileReader()
+        reader.onerror = () => setImageError("Não foi possível ler a imagem.")
+        reader.onload = () => {
+            if (socketRef.current !== socket || !socket.connected || roomRef.current !== room || typeof reader.result !== "string") return
+            socket.emit("chat:image", { name, room, filename: file.name, data: reader.result })
+        }
+        reader.readAsDataURL(file)
     }
 
-    if (!isJoined) {
+    if (!name) {
         return (
-            <form className="card" onSubmit={aoEntrar}>
+            <form className="card" onSubmit={handleJoin}>
                 <div className="card-body d-flex flex-column gap-3">
-                    <label className="form-label mb-0" htmlFor="chat-name">Seu nome</label>
-                    <input
-                        id="chat-name"
-                        className="form-control"
-                        value={nameDraft}
-                        onChange={event => setNameDraft(event.target.value)}
-                        placeholder="Como você quer aparecer?"
-                        maxLength={30}
-                        autoFocus
-                    />
+                    <label htmlFor="chat-name">Seu nome</label>
+                    <input id="chat-name" className="form-control" value={nameDraft} maxLength={30}
+                        onChange={event => setNameDraft(event.target.value)} autoFocus />
                     <button className="btn btn-primary" type="submit">Entrar na sala</button>
                 </div>
             </form>
         )
     }
 
-    const statusClass = isConnected ? "text-bg-success" : "text-bg-secondary"
-    const statusLabel = isConnected ? "conectado" : "conectando..."
+    const namesTyping = Object.values(typing).filter(member => member.room === room).map(member => member.name)
+    const typingText = namesTyping.length < 2 ? namesTyping.join() : namesTyping.slice(0, -1).join(", ") + " e " + namesTyping.slice(-1)[0]
 
     return (
         <>
-        <div className="card">
-            <div className="card-header d-flex justify-content-between align-items-center">
-                <strong>Sala geral · {name}</strong>
-                <span className={`badge ${statusClass}`}>{statusLabel}</span>
-            </div>
+            <div className="card">
+                <header className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <strong>Sala {room} · {name}</strong>
+                    <div className="btn-group" role="group" aria-label="Salas">
+                        {ROOMS.map(item => (
+                            <button key={item} className={item === room ? "btn btn-primary" : "btn btn-outline-primary"}
+                                type="button" aria-pressed={item === room} onClick={handleSwitch(item)} disabled={!isConnected}>
+                                # {item}
+                            </button>
+                        ))}
+                    </div>
+                    <span className={isConnected ? "badge text-bg-success" : "badge text-bg-secondary"}>
+                        {isConnected ? "conectado" : "conectando..."}
+                    </span>
+                    <button className="btn btn-outline-secondary btn-sm" type="button" onClick={handleLeave}>Sair da sala</button>
+                </header>
 
-            <div ref={listRef} className="card-body" style={{ height: "55vh", overflowY: "auto" }}>
-                {feed.length === 0 && <p className="text-muted">Nenhuma mensagem ainda. Escreva a primeira.</p>}
-
-                {feed.map(item => {
-                    if (item.kind === "join") {
-                        const who = item.join.name === name ? "Você" : item.join.name
-
+                <div ref={listRef} className="card-body" style={{ height: "52vh", overflowY: "auto" }} role="log">
+                    {!visibleFeed.length && <p className="text-muted">Nenhuma mensagem ainda.</p>}
+                    {visibleFeed.map(item => {
+                        const { entry } = item
+                        const who = entry.userId === ownId ? "Você" : entry.name
+                        const sent = time.format(entry.sentAt)
+                        if (item.kind === "join" || item.kind === "leave") {
+                            return (
+                                <p key={entry.id} className="text-center my-2">
+                                    <span className={item.kind === "join" ? "badge bg-success-subtle text-success-emphasis" : "badge bg-warning-subtle text-warning-emphasis"}>
+                                        {who} {item.kind === "join" ? "entrou na sala" : "saiu da sala"} · {sent}
+                                    </span>
+                                </p>
+                            )
+                        }
+                        if (item.kind === "image") {
+                            return (
+                                <figure key={entry.id} className="mb-2">
+                                    <figcaption><small>{who} enviou uma imagem · {sent}</small></figcaption>
+                                    <img src={item.entry.thumb} alt={item.entry.filename} className="img-fluid rounded" />
+                                </figure>
+                            )
+                        }
+                        const isMine = entry.userId === ownId
                         return (
-                            <p key={`join-${item.join.sentAt}-${item.join.name}`} className="text-center my-2">
-                                {/* Mensagem de sistema: cor própria (verde), diferente das bolhas dos participantes */}
-                                <span className="badge rounded-pill bg-success-subtle text-success-emphasis fw-normal px-3 py-2">
-                                    ➜ {who} entrou na sala · {formatTime(item.join.sentAt)}
+                            <div key={entry.id} className={isMine ? "d-flex flex-column align-items-end mb-2" : "d-flex flex-column align-items-start mb-2"}>
+                                <small className="text-muted">{who} · {sent}</small>
+                                <span className={isMine ? "rounded-3 px-3 py-2 bg-primary text-white" : "rounded-3 px-3 py-2 bg-light"}>
+                                    {item.entry.text}
                                 </span>
-                            </p>
+                            </div>
                         )
-                    }
+                    })}
+                </div>
 
-                    const message = item.message
-                    const isMine = message.name === name
-                    const align = isMine ? "align-items-end" : "align-items-start"
-                    const bubble = isMine ? "bg-primary text-white" : "bg-light"
-                    const isEmoji = EMOJIS.some(emojiItem => emojiItem.emoji === message.text)
-                    const size = isEmoji ? "fs-1" : ""
-
-                    return (
-                        <div key={`${message.sentAt}-${message.name}-${message.text}`} className={`d-flex flex-column ${align} mb-2`}>
-                            <small className="text-muted">{isMine ? "você" : message.name} · {formatTime(message.sentAt)}</small>
-                            <span className={`rounded-3 px-3 py-2 ${bubble} ${size}`} style={{ maxWidth: "75%" }}>{message.text}</span>
-                        </div>
-                    )
-                })}
-
+                <div className="card-footer">
+                    {namesTyping.length > 0 && <p role="status" className="small mb-2">{typingText} {namesTyping.length === 1 ? "está digitando…" : "estão digitando…"}</p>}
+                    <div className="d-flex flex-wrap gap-2 mb-2">
+                        {EMOJIS.map(emoji => (
+                            <button key={emoji} className="btn btn-outline-secondary" type="button"
+                                onClick={handleEmoji(emoji)} disabled={!isConnected}>{emoji}</button>
+                        ))}
+                        <label className="btn btn-outline-secondary mb-0">
+                            📎 Imagem
+                            <input type="file" accept="image/*" className="visually-hidden" onChange={handleImage} disabled={!isConnected} />
+                        </label>
+                    </div>
+                    {imageError && <p role="alert" className="text-danger">{imageError}</p>}
+                    <form className="d-flex gap-2" onSubmit={handleSend}>
+                        <input aria-label="Mensagem" className="form-control" value={text} onChange={handleText}
+                            placeholder="Digite uma mensagem..." maxLength={500} />
+                        <button className="btn btn-primary" type="submit" disabled={!isConnected}>Enviar</button>
+                    </form>
+                </div>
             </div>
 
-            <div className="card-footer d-flex gap-2 pb-0 border-top-0">
-                {EMOJIS.map(item => (
-                    <button
-                        key={item.emoji}
-                        type="button"
-                        className="btn btn-outline-secondary fs-4 py-0"
-                        data-emoji={item.emoji}
-                        title={item.label}
-                        aria-label={item.label}
-                        disabled={!isConnected}
-                        onClick={aoClicarEmoji}
-                    >
-                        {item.emoji}
-                    </button>
-                ))}
-            </div>
-
-            <form className="card-footer d-flex gap-2" onSubmit={aoEnviar}>
-                <input
-                    className="form-control"
-                    value={text}
-                    onChange={event => setText(event.target.value)}
-                    placeholder="Digite uma mensagem..."
-                    maxLength={500}
-                    autoFocus
-                />
-                <button className="btn btn-primary" type="submit" disabled={!isConnected}>Enviar</button>
-            </form>
-        </div>
-
-        <div className="card mt-3">
-            <div className="card-header"><strong>Online agora ({online.length})</strong></div>
-
-            <ul className="list-group list-group-flush">
-                {online.length === 0 && <li className="list-group-item text-muted">Ninguém por aqui ainda.</li>}
-
-                {online.map(user => {
-                    const isMe = user.name === name
-
-                    return (
-                        <li key={user.id} className="list-group-item d-flex justify-content-between align-items-center">
-                            <span>🟢 {user.name}{isMe ? " (você)" : ""}</span>
-                            <code>{user.ip}</code>
+            <div className="card mt-3">
+                <div className="card-header"><strong>Online agora ({online.length})</strong></div>
+                <ul className="list-group list-group-flush">
+                    {online.map(user => (
+                        <li className="list-group-item d-flex justify-content-between" key={user.id}>
+                            <span>{user.name}{user.id === ownId ? " (você)" : ""}</span><code>{user.ip}</code>
                         </li>
-                    )
-                })}
-            </ul>
-        </div>
-
-        <LoadButton />
+                    ))}
+                </ul>
+            </div>
+            <LoadButton />
         </>
     )
 }
