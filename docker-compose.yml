@@ -246,13 +246,16 @@ services:
       - "${NGNIX_WEB_PORT}:${NGINX_PORT}"
     volumes:
       - public-volume:/var/www
+      - ./docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./aulas:/var/www/aulas
       - ./src/logs/nginx:/var/log/nginx
     depends_on:
       - nodeweb-container
       - nodewebsocket-container
     networks:
-      - edge-network   # só a borda: não enxerga o banco
+      edge-network:   # só a borda: não enxerga o banco
+        aliases:
+          - nginx_host
 
   #POSTGRES
   postgres-container:
@@ -334,6 +337,21 @@ services:
       data-network:
         aliases:
           - prometheus_host
+
+  #NGINX EXPORTER: lê o stub_status do nginx e o traduz em /metrics para o Prometheus. Nas DUAS redes, sem porta no host
+  nginxexporter-container:
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    restart: unless-stopped
+    command: ["--nginx.scrape-uri=http://nginx_host:8081/stub_status"]
+    depends_on:
+      - nginx-container
+    networks:
+      edge-network:   # por aqui alcança o nginx
+        aliases:
+          - nginxexporter_host
+      data-network:   # por aqui o Prometheus o alcança
+        aliases:
+          - nginxexporter_host
 
   #GRAFANA (só mostra): consulta o Prometheus (métricas) e o Postgres (as mensagens do chat). Nas DUAS redes
   grafana-container:

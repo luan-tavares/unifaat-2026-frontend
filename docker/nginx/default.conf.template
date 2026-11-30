@@ -5,6 +5,21 @@ upstream websocket_servers {
     server nodewebsocket_host:3001;
 }
 
+# Status do nginx para o exporter do Prometheus. Porta própria, NÃO publicada no compose: só a edge-network alcança.
+# Não usa allow/deny por IP: quem vem do host chega com o IP do gateway do Docker e se passaria por rede interna.
+server {
+    listen 8081;
+    access_log off; # A coleta a cada 5 s encheria o log
+
+    location = /stub_status {
+        stub_status;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
 server {
     
     listen ${NGINX_PORT}; # Porta em que o NGINX vai escutar, vem do .env
@@ -16,6 +31,11 @@ server {
 
     # /metrics é do Prometheus: de fora (pelo nginx) devolve 404; o Prometheus coleta direto no nodeweb, pela data-network
     location = /metrics {
+        return 404;
+    }
+
+    # stub_status: de fora devolve 404; os números saem só na porta interna 8081 (server acima)
+    location = /stub_status {
         return 404;
     }
 
