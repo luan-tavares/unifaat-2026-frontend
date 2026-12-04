@@ -65,3 +65,18 @@ export interface AuthCheckResult {
   authenticated: boolean;
   idUser?: number;
 }
+
+// ── Busca de usuários (POST /users/search) ─────────────────
+
+export interface UserSearchFilters {
+  name?: string;
+  email?: string;
+  job_title?: string;
+  bio?: string;
+  city?: string;
+  state?: string;
+  is_active?: boolean;
+}
+
+/** Campos de texto que o <select> do modal pode escolher. */
+export type UserSearchField = Exclude<keyof UserSearchFilters, "is_active">;
