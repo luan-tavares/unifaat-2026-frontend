@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent } from "react"
 import { io } from "socket.io-client"
 import type { Socket } from "socket.io-client"
-import type { ChatFeedItem, ChatJoin, ChatMessage, OnlineUser } from "../types/chat"
+import { CHAT_ROOMS } from "../types/chat"
+import type { ChatFeedItem, ChatImage, ChatImageError, ChatImageUpload, ChatJoin, ChatLeave, ChatMessage, ChatRoom, ChatTyping, OnlineUser } from "../types/chat"
 import { LoadButton } from "./LoadButton"
 
-// Os botões de reação: clicar manda o emoji como mensagem
 const EMOJIS = [
     { emoji: "🔥", label: "fogo" },
     { emoji: "💣", label: "bomba" },
@@ -14,62 +14,138 @@ const EMOJIS = [
     { emoji: "🎉", label: "festa" },
 ]
 
-// O assistente é um "usuário" do chat: quem escreve @ia pergunta e a resposta volta como mensagem dele
 const BOT_NAME = "🤖 ia"
 const ASSISTANT_MENTION = "@ia "
 const BOT_TIMEOUT_MS = 40000
+
+const TYPING_THROTTLE_MS = 1500
+const TYPING_HIDE_MS = 3000
+
+const MAX_IMAGE_BYTES = 500 * 1024
+
+const DEFAULT_ROOM: ChatRoom = "geral"
 
 function formatTime(sentAt: number): string {
     return new Date(sentAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
 }
 
-// O chat (sem login): primeiro o nome, depois a sala. As mensagens chegam pelo túnel WebSocket
-// (nginx → websocket → RabbitMQ) e o React só mostra o estado.
+function isChatRoom(value: string | undefined): value is ChatRoom {
+    return CHAT_ROOMS.some(room => room === value)
+}
+
+function typingLabel(names: string[]): string {
+    if (names.length === 1) {
+        return `${names[0]} está digitando…`
+    }
+
+    const head = names.slice(0, -1).join(", ")
+    const last = names[names.length - 1]
+
+    return `${head} e ${last} estão digitando…`
+}
+
 export function ChatApp() {
     const [nameDraft, setNameDraft] = useState("")
     const [name, setName] = useState("")
     const [isJoined, setIsJoined] = useState(false)
+    const [room, setRoom] = useState<ChatRoom>(DEFAULT_ROOM)
     const [feed, setFeed] = useState<ChatFeedItem[]>([])
     const [text, setText] = useState("")
     const [isConnected, setIsConnected] = useState(false)
     const [online, setOnline] = useState<OnlineUser[]>([])
     const [isBotThinking, setIsBotThinking] = useState(false)
     const [isMentionDismissed, setIsMentionDismissed] = useState(false)
+    const [typingNames, setTypingNames] = useState<string[]>([])
+    const [isSendingImage, setIsSendingImage] = useState(false)
+    const [imageError, setImageError] = useState("")
 
-    // Referências: o socket vive no heap (não renderiza) e o fim da lista é um elemento do HTML
     const socketRef = useRef<Socket | null>(null)
     const listRef = useRef<HTMLDivElement>(null)
+    const imageInputRef = useRef<HTMLInputElement>(null)
+    const roomRef = useRef<ChatRoom>(DEFAULT_ROOM)
+    const lastTypingSentRef = useRef(0)
+    const typingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
-    // Efeito 1: depois de entrar na sala, abre o túnel; a limpeza fecha a conexão
+    function clearAllTyping() {
+        typingTimersRef.current.forEach(timer => clearTimeout(timer))
+        typingTimersRef.current.clear()
+        setTypingNames([])
+    }
+
     useEffect(() => {
         if (!isJoined) {
             return
         }
 
-        // Só WebSocket (sem polling): o nginx reparte as conexões entre as réplicas sem precisar de sticky
         const socket = io({ transports: ["websocket"] })
+        const timers = typingTimersRef.current
 
-        // Ao conectar (e ao reconectar) o client diz o nome: o servidor guarda no socket e publica a presença
+        const stopTyping = (who: string) => {
+            const timer = timers.get(who)
+
+            if (timer) {
+                clearTimeout(timer)
+                timers.delete(who)
+            }
+
+            setTypingNames(current => current.filter(item => item !== who))
+        }
+
         const aoConectar = () => {
             setIsConnected(true)
-            socket.emit("chat:join", { name })
+            socket.emit("chat:join", { name, room: roomRef.current })
         }
         const aoDesconectar = () => setIsConnected(false)
         const aoReceber = (message: ChatMessage) => {
-            setFeed(current => [...current, { kind: "message", message }])
+            setFeed(current => [...current, { kind: "message", room: message.room, message }])
+            stopTyping(message.name)
 
-            // A resposta do bot chegou: some o "pensando"
             if (message.name === BOT_NAME) {
                 setIsBotThinking(false)
             }
         }
-        const aoEntrarAlguem = (join: ChatJoin) => setFeed(current => [...current, { kind: "join", join }])
+        const aoEntrarAlguem = (join: ChatJoin) => setFeed(current => [...current, { kind: "join", room: join.room, join }])
+        const aoSairAlguem = (leave: ChatLeave) => {
+            setFeed(current => [...current, { kind: "leave", room: leave.room, leave }])
+            stopTyping(leave.name)
+        }
         const aoReceberOnline = (users: OnlineUser[]) => setOnline(users)
+
+        const aoDigitarAlguem = (typing: ChatTyping) => {
+            if (typing.name === name || typing.room !== roomRef.current) {
+                return
+            }
+
+            const previous = timers.get(typing.name)
+
+            if (previous) {
+                clearTimeout(previous)
+            }
+
+            timers.set(typing.name, setTimeout(() => stopTyping(typing.name), TYPING_HIDE_MS))
+            setTypingNames(current => current.includes(typing.name) ? current : [...current, typing.name])
+        }
+
+        const aoReceberImagem = (image: ChatImage) => {
+            setFeed(current => [...current, { kind: "image", room: image.room, image }])
+
+            if (image.name === name) {
+                setIsSendingImage(false)
+            }
+        }
+        const aoRecusarImagem = (error: ChatImageError) => {
+            setIsSendingImage(false)
+            setImageError(`${error.filename}: ${error.reason}`)
+        }
 
         socket.on("connect", aoConectar)
         socket.on("disconnect", aoDesconectar)
         socket.on("chat:message", aoReceber)
         socket.on("chat:joined", aoEntrarAlguem)
+        socket.on("chat:left", aoSairAlguem)
+        socket.on("chat:typing", aoDigitarAlguem)
+        socket.on("chat:image", aoReceberImagem)
+        socket.on("chat:image-error", aoRecusarImagem)
         socket.on("presence:list", aoReceberOnline)
 
         socketRef.current = socket
@@ -79,20 +155,25 @@ export function ChatApp() {
             socket.off("disconnect", aoDesconectar)
             socket.off("chat:message", aoReceber)
             socket.off("chat:joined", aoEntrarAlguem)
+            socket.off("chat:left", aoSairAlguem)
+            socket.off("chat:typing", aoDigitarAlguem)
+            socket.off("chat:image", aoReceberImagem)
+            socket.off("chat:image-error", aoRecusarImagem)
             socket.off("presence:list", aoReceberOnline)
             socket.disconnect()
+            socketRef.current = null
+
+            timers.forEach(timer => clearTimeout(timer))
+            timers.clear()
         }
     }, [isJoined, name])
 
-    // Efeito 2: depois de a tela atualizar com a mensagem nova, rola só a caixa do chat até o fim
-    // (scrollIntoView rolaria a janela inteira, por isso rolamos o próprio container)
     useEffect(() => {
         const list = listRef.current
         if (!list) return
         list.scrollTo({ top: list.scrollHeight, behavior: "smooth" })
-    }, [feed, isBotThinking])
+    }, [feed, isBotThinking, typingNames, room])
 
-    // Efeito 3: se o bot não responder em 40 s (worker fora do ar), para de esperar
     useEffect(() => {
         if (!isBotThinking) {
             return
@@ -103,7 +184,6 @@ export function ChatApp() {
         return () => clearTimeout(timer)
     }, [isBotThinking])
 
-    // Entrar: guarda o nome e liga o efeito do túnel
     function aoEntrar(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
 
@@ -113,11 +193,40 @@ export function ChatApp() {
             return
         }
 
+        roomRef.current = DEFAULT_ROOM
+        setRoom(DEFAULT_ROOM)
         setName(trimmed)
         setIsJoined(true)
     }
 
-    // Enviar: emite pelo túnel e limpa o campo; a mensagem só aparece quando VOLTA do exchange
+    function aoTrocarSala(event: MouseEvent<HTMLButtonElement>) {
+        const nextRoom = event.currentTarget.dataset.room
+
+        if (!isChatRoom(nextRoom) || nextRoom === room) {
+            return
+        }
+
+        socketRef.current?.emit("chat:leave", { name, room })
+        socketRef.current?.emit("chat:join", { name, room: nextRoom })
+
+        roomRef.current = nextRoom
+        setRoom(nextRoom)
+        clearAllTyping()
+        setIsBotThinking(false)
+    }
+
+    function aoSairDaSala() {
+        socketRef.current?.emit("chat:leave", { name, room })
+
+        clearAllTyping()
+        setIsBotThinking(false)
+        setIsSendingImage(false)
+        setImageError("")
+        setOnline([])
+        setIsConnected(false)
+        setIsJoined(false)
+    }
+
     function aoEnviar(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
 
@@ -127,27 +236,32 @@ export function ChatApp() {
             return
         }
 
-        // A pergunta vai para a sala como qualquer mensagem; o servidor vê o @ia e chama o assistente
         if (trimmed.toLowerCase().startsWith(ASSISTANT_MENTION)) {
             setIsBotThinking(true)
         }
 
-        socketRef.current?.emit("chat:message", { name, text: trimmed })
+        socketRef.current?.emit("chat:message", { name, room, text: trimmed })
         setText("")
     }
 
-    // Digitar: qualquer letra nova reabre o menu de @
     function aoDigitar(event: ChangeEvent<HTMLInputElement>) {
         setText(event.target.value)
         setIsMentionDismissed(false)
+
+        const now = Date.now()
+
+        if (!event.target.value.trim() || now - lastTypingSentRef.current < TYPING_THROTTLE_MS) {
+            return
+        }
+
+        lastTypingSentRef.current = now
+        socketRef.current?.emit("chat:typing", { name, room })
     }
 
-    // Escolher o @ia no menu: troca o "@" (ou "@i") digitado por "@ia " e segue escrevendo
     function aoEscolherMencao() {
         setText(current => current.replace(/@\w*$/, ASSISTANT_MENTION))
     }
 
-    // Enter no campo com o menu aberto escolhe o @ia em vez de enviar; Esc fecha o menu
     function aoTeclar(event: KeyboardEvent<HTMLInputElement>) {
         if (!isMentionOpen) {
             return
@@ -164,13 +278,11 @@ export function ChatApp() {
         }
     }
 
-    // Clique no item do menu: o mousedown não tira o foco do campo
     function aoClicarMencao(event: MouseEvent<HTMLButtonElement>) {
         event.preventDefault()
         aoEscolherMencao()
     }
 
-    // Clique no emoji: o handler lê qual foi (data-emoji) e emite pelo túnel, igual ao envio do texto
     function aoClicarEmoji(event: MouseEvent<HTMLButtonElement>) {
         const emoji = event.currentTarget.dataset.emoji
 
@@ -178,7 +290,50 @@ export function ChatApp() {
             return
         }
 
-        socketRef.current?.emit("chat:message", { name, text: emoji })
+        socketRef.current?.emit("chat:message", { name, room, text: emoji })
+    }
+
+    function aoClicarImagem() {
+        setImageError("")
+        imageInputRef.current?.click()
+    }
+
+    function aoEscolherImagem(event: ChangeEvent<HTMLInputElement>) {
+        const input = event.currentTarget
+        const file = input.files?.[0]
+
+        input.value = ""
+
+        if (!file) {
+            return
+        }
+
+        if (!file.type.startsWith("image/")) {
+            setImageError(`${file.name}: o arquivo não é uma imagem`)
+            return
+        }
+
+        if (file.size > MAX_IMAGE_BYTES) {
+            setImageError(`${file.name}: imagem maior que 500 KB (${Math.ceil(file.size / 1024)} KB)`)
+            return
+        }
+
+        const reader = new FileReader()
+        const roomOfUpload = room
+
+        reader.onload = () => {
+            if (typeof reader.result !== "string") {
+                setImageError(`${file.name}: não foi possível ler o arquivo`)
+                return
+            }
+
+            const upload: ChatImageUpload = { name, room: roomOfUpload, filename: file.name, data: reader.result }
+
+            setIsSendingImage(true)
+            socketRef.current?.emit("chat:image", upload)
+        }
+        reader.onerror = () => setImageError(`${file.name}: não foi possível ler o arquivo`)
+        reader.readAsDataURL(file)
     }
 
     if (!isJoined) {
@@ -201,35 +356,78 @@ export function ChatApp() {
         )
     }
 
-    // Menu de menção: aparece enquanto o texto termina em "@" (ou "@i", "@ia" sem espaço) e o aluno não fechou
     const mentionFragment = text.match(/(?:^|\s)@(\w*)$/)?.[1]
     const isMentionOpen = mentionFragment !== undefined && "ia".startsWith(mentionFragment.toLowerCase()) && !isMentionDismissed
 
     const statusClass = isConnected ? "text-bg-success" : "text-bg-secondary"
     const statusLabel = isConnected ? "conectado" : "conectando..."
 
+    const roomFeed = feed.filter(item => item.room === room)
+
     return (
         <>
         <div className="card">
-            <div className="card-header d-flex justify-content-between align-items-center">
-                <strong>Sala geral · {name}</strong>
-                <span className={`badge ${statusClass}`}>{statusLabel}</span>
+            <div className="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                <div className="d-flex align-items-center gap-2">
+                    <div className="btn-group btn-group-sm" role="group" aria-label="Salas">
+                        {CHAT_ROOMS.map(item => (
+                            <button
+                                key={item}
+                                type="button"
+                                className={`btn ${item === room ? "btn-primary" : "btn-outline-primary"}`}
+                                data-room={item}
+                                disabled={!isConnected}
+                                onClick={aoTrocarSala}
+                            >
+                                # {item}
+                            </button>
+                        ))}
+                    </div>
+                    <strong>{name}</strong>
+                </div>
+
+                <div className="d-flex align-items-center gap-2">
+                    <span className={`badge ${statusClass}`}>{statusLabel}</span>
+                    <button type="button" className="btn btn-sm btn-outline-danger" onClick={aoSairDaSala}>Sair da sala</button>
+                </div>
             </div>
 
             <div ref={listRef} className="card-body" style={{ height: "55vh", overflowY: "auto" }}>
-                {feed.length === 0 && <p className="text-muted">Nenhuma mensagem ainda. Escreva a primeira.</p>}
+                {roomFeed.length === 0 && <p className="text-muted">Nenhuma mensagem em # {room} ainda. Escreva a primeira.</p>}
 
-                {feed.map(item => {
+                {roomFeed.map(item => {
                     if (item.kind === "join") {
                         const who = item.join.name === name ? "Você" : item.join.name
 
                         return (
                             <p key={`join-${item.join.sentAt}-${item.join.name}`} className="text-center my-2">
-                                {/* Mensagem de sistema: cor própria (verde), diferente das bolhas dos participantes */}
                                 <span className="badge rounded-pill bg-success-subtle text-success-emphasis fw-normal px-3 py-2">
                                     ➜ {who} entrou na sala · {formatTime(item.join.sentAt)}
                                 </span>
                             </p>
+                        )
+                    }
+
+                    if (item.kind === "leave") {
+                        return (
+                            <p key={`leave-${item.leave.sentAt}-${item.leave.name}`} className="text-center my-2">
+                                <span className="badge rounded-pill bg-warning-subtle text-warning-emphasis fw-normal px-3 py-2">
+                                    ← {item.leave.name} saiu da sala · {formatTime(item.leave.sentAt)}
+                                </span>
+                            </p>
+                        )
+                    }
+
+                    if (item.kind === "image") {
+                        const image = item.image
+                        const isMine = image.name === name
+                        const align = isMine ? "align-items-end" : "align-items-start"
+
+                        return (
+                            <div key={`image-${image.sentAt}-${image.name}-${image.filename}`} className={`d-flex flex-column ${align} mb-2`}>
+                                <small className="text-muted">{isMine ? "você enviou" : `${image.name} enviou`} uma imagem · {formatTime(image.sentAt)}</small>
+                                <img src={image.thumb} alt={image.filename} title={image.filename} className="rounded-3 border" style={{ maxWidth: "min(75%, 320px)" }} />
+                            </div>
                         )
                     }
 
@@ -249,8 +447,8 @@ export function ChatApp() {
                     )
                 })}
 
-
                 {isBotThinking && <p className="text-muted small mb-0">{BOT_NAME} está consultando as Tools do servidor MCP...</p>}
+                {isSendingImage && <p className="text-muted small mb-0">📎 imagem na fila: aguardando o worker processar...</p>}
             </div>
 
             <div className="card-footer d-flex gap-2 pb-0 border-top-0">
@@ -268,9 +466,20 @@ export function ChatApp() {
                         {item.emoji}
                     </button>
                 ))}
+
+                <button type="button" className="btn btn-outline-secondary ms-auto" disabled={!isConnected} onClick={aoClicarImagem}>
+                    📎 imagem
+                </button>
+                <input ref={imageInputRef} type="file" accept="image/*" className="d-none" onChange={aoEscolherImagem} />
             </div>
 
-            <form className="card-footer d-flex gap-2 position-relative" onSubmit={aoEnviar}>
+            {imageError && <div className="card-footer border-top-0 pb-0"><div className="alert alert-danger py-2 mb-0 small">{imageError}</div></div>}
+
+            <div className="px-3 pt-2 small text-muted fst-italic" style={{ minHeight: "1.75rem" }}>
+                {typingNames.length > 0 && typingLabel(typingNames)}
+            </div>
+
+            <form className="card-footer d-flex gap-2 position-relative border-top-0 pt-0" onSubmit={aoEnviar}>
                 {isMentionOpen && (
                     <div className="list-group position-absolute bottom-100 start-0 ms-3 mb-1 shadow-sm">
                         <button type="button" className="list-group-item list-group-item-action" onMouseDown={aoClicarMencao}>
@@ -284,7 +493,7 @@ export function ChatApp() {
                     value={text}
                     onChange={aoDigitar}
                     onKeyDown={aoTeclar}
-                    placeholder="Digite uma mensagem... ou @ para chamar a IA"
+                    placeholder={`Mensagem em # ${room}... ou @ para chamar a IA`}
                     maxLength={500}
                     autoFocus
                 />

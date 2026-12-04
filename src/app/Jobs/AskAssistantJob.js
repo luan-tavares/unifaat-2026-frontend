@@ -29,10 +29,11 @@ async function answerOf(name, question) {
 export default createJob({
     name: 'AskAssistantJob',
     handle: async (payload) => {
-        const { name, question } = payload
+        const { name, room, question } = payload
         const text = await answerOf(name, question)
 
-        await rabbit.notify(CHAT_EXCHANGE, 'chat:message', { name: BOT_NAME, text, sentAt: Date.now() })
+        // A resposta volta para a mesma sala da pergunta
+        await rabbit.notify(CHAT_EXCHANGE, 'chat:message', { name: BOT_NAME, room, text, sentAt: Date.now() })
 
         console.log(`@ia respondeu a ${name}`)
     }
