@@ -19,10 +19,11 @@ export const httpDuration = new Histogram({
     registers: [register]
 })
 
-// Acertos (hit) e erros (miss) do cache do relatório
+// Acertos (hit) e erros (miss) dos caches, por endpoint (relatorio, mensagens-recentes...).
+// O label endpoint é aditivo: as consultas do dashboard que somam por result continuam valendo.
 export const cacheRequests = new Counter({
     name: 'cache_requests_total',
-    help: 'Consultas ao cache do relatório, por resultado (hit ou miss)',
-    labelNames: ['result'],
+    help: 'Consultas aos caches, por resultado (hit ou miss) e endpoint',
+    labelNames: ['result', 'endpoint'],
     registers: [register]
 })
