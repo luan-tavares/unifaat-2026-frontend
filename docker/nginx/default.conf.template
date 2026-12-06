@@ -19,6 +19,12 @@ server {
         return 404;
     }
 
+    # TF11: o stub_status NÃO fica nesta porta (a publicada no host): quem vem de fora recebe 404.
+    # Ele mora no server interno abaixo (porta 8081), que só a rede do Docker alcança
+    location = /stub_status {
+        return 404;
+    }
+
     location / {
         autoindex on; # Mostra índice de arquivos se não encontrar o index
         try_files $uri.html $uri $uri/ @node; # Procura o arquivo estático => procura o diretório estático => senao vai para o bloco @node
@@ -45,6 +51,25 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; # Encadeia os IPs no cabeçalho para rastrear origem real
         proxy_set_header X-Forwarded-Proto $scheme; # Passa pra frente se é HTTP ou HTTPS
 
+    }
+
+}
+
+# TF11: server só da rede interna, para o nginx-prometheus-exporter ler o stub_status.
+# A porta 8081 NÃO está no "ports" do compose: o navegador não chega aqui, só quem está na edge-network.
+# Por que não "allow/deny" por IP na porta 80? Quem acessa pelo localhost:8080 chega ao nginx pelo gateway
+# da rede do Docker (um IP 172.x interno), então liberar a rede interna liberaria o navegador também.
+server {
+
+    listen 8081;
+
+    location = /stub_status {
+        stub_status; # Conexões ativas, aceitas, tratadas, requisições e estados (reading/writing/waiting)
+        access_log off; # A coleta a cada 5 s não polui o log de acesso
+    }
+
+    location / {
+        return 404;
     }
 
 }
