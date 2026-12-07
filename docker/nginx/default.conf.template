@@ -5,6 +5,16 @@ upstream websocket_servers {
     server nodewebsocket_host:3001;
 }
 
+# Porta INTERNA só para o stub_status (não é publicada no docker-compose): o nginx-prometheus-exporter lê aqui,
+# pela edge-network. Pela porta pública (${NGINX_PORT}, a do navegador) o /stub_status devolve 404.
+server {
+    listen 8081;
+
+    location = /stub_status {
+        stub_status; # conexões ativas, aceitas, tratadas e total de requisições do nginx
+    }
+}
+
 server {
     
     listen ${NGINX_PORT}; # Porta em que o NGINX vai escutar, vem do .env
@@ -16,6 +26,11 @@ server {
 
     # /metrics é do Prometheus: de fora (pelo nginx) devolve 404; o Prometheus coleta direto no nodeweb, pela data-network
     location = /metrics {
+        return 404;
+    }
+
+    # /stub_status é do exporter: na porta pública (a do navegador) devolve 404; ele lê pela porta interna 8081
+    location = /stub_status {
         return 404;
     }
 

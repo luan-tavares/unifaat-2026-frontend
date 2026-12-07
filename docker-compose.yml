@@ -254,6 +254,20 @@ services:
     networks:
       - edge-network   # só a borda: não enxerga o banco
 
+  #NGINX EXPORTER (traduz o stub_status do nginx para o /metrics do Prometheus): SEM ports, só as redes.
+  # Nas DUAS redes: na edge-network alcança o nginx (que só está nela); na data-network o Prometheus o alcança.
+  nginx-exporter-container:
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command: ["--nginx.scrape-uri=http://nginx-container:8081/stub_status"]
+    restart: unless-stopped
+    depends_on:
+      - nginx-container
+    networks:
+      edge-network:
+      data-network:
+        aliases:
+          - nginx_exporter_host
+
   #POSTGRES
   postgres-container:
     image: postgres:18
@@ -319,12 +333,13 @@ services:
         aliases:
           - redis_host
 
-  #PROMETHEUS (coleta e guarda as métricas): busca o /metrics do nodeweb a cada 5 s (pull) pela data-network
+  #PROMETHEUS (coleta e guarda as métricas): busca o /metrics do nodeweb e do nginx-exporter a cada 5 s (pull) pela data-network
   prometheus-container:
     image: prom/prometheus:v3.5.0
     restart: unless-stopped
     depends_on:
       - nodeweb-container
+      - nginx-exporter-container
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"   # a interface do Prometheus (Status > Targets mostra o nodeweb)
     volumes:
