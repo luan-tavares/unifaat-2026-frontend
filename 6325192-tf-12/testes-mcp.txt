@@ -1,0 +1,8 @@
+TESTES AUTOMÁTICOS TF-12
+PASS: tools/list lista 6 Tools, incluindo buscar_mensagens
+PASS: tabela messages verificada/criada sem sobrescrever dados
+PASS: tools/call consulta Postgres via Service
+PASS: busca case-insensitive com fixture temporária
+PASS: autor/mensagem/horario presentes
+PASS: termo sem resultado devolve []
+PASS: fixture removida ao final
