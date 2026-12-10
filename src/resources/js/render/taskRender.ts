@@ -2,6 +2,7 @@ import type { Task } from "../types/api";
 import type { TaskListItemElement } from "../types/dom";
 import taskToggleHandler from "../listeners/taskToggleHandler";
 import taskDeleteHandler from "../listeners/taskDeleteHandler";
+import taskEditHandler from "../listeners/taskEditHandler";
 
 export default function taskRender(task: Task, idUser: number): TaskListItemElement {
   const liElement = document.createElement("li") as TaskListItemElement;
@@ -14,6 +15,12 @@ export default function taskRender(task: Task, idUser: number): TaskListItemElem
   nameElement.classList.add("flex-grow-1");
 
   liElement.append(nameElement);
+
+  const buttonEditElement = document.createElement("button");
+  buttonEditElement.type = "button";
+  buttonEditElement.classList.add("btn", "btn-secondary", "btn-sm", "ms-2");
+  buttonEditElement.innerText = "Editar";
+  buttonEditElement.addEventListener("click", taskEditHandler);
 
   const checkboxElement = document.createElement("input");
   checkboxElement.type = "checkbox";
@@ -31,7 +38,7 @@ export default function taskRender(task: Task, idUser: number): TaskListItemElem
   buttonDeleteElement.classList.add("btn", "btn-danger", "btn-sm", "ms-2");
   buttonDeleteElement.innerText = "Excluir";
   buttonDeleteElement.addEventListener("click", taskDeleteHandler);
-  liElement.append(buttonDeleteElement);
+  liElement.append(buttonEditElement, buttonDeleteElement);
 
   return liElement;
 }

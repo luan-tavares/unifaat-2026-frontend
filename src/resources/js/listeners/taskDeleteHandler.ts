@@ -10,7 +10,7 @@ export default async function taskDeleteHandler(event: Event): Promise<void> {
   if (!window.confirm("Deseja excluir esta tarefa?")) return;
 
   try {
-    await taskDeleteApi(idUser, taskId);
+    await taskDeleteApi(taskId);
     await tasksListRender(idUser);
   } catch (error) {
     alert("Erro ao excluir tarefa");
