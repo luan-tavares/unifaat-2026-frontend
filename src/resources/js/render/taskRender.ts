@@ -1,9 +1,8 @@
 import type { Task } from "../types/api";
 import type { TaskListItemElement } from "../types/dom";
-
-// TODO (TF): Importar taskToggleHandler e taskDeleteHandler
-// import taskToggleHandler from "../listeners/taskToggleHandler";
-// import taskDeleteHandler from "../listeners/taskDeleteHandler";
+import taskToggleHandler from "../listeners/taskToggleHandler";
+import taskDeleteHandler from "../listeners/taskDeleteHandler";
+import taskEditHandler from "../listeners/taskEditHandler";
 
 export default function taskRender(task: Task, idUser: number): TaskListItemElement {
   const liElement = document.createElement("li") as TaskListItemElement;
@@ -17,28 +16,29 @@ export default function taskRender(task: Task, idUser: number): TaskListItemElem
 
   liElement.append(nameElement);
 
-  // TODO (TF): Adicionar checkbox para marcar concluída
-  /*
-    const checkboxElement = document.createElement("input");
-    checkboxElement.type = "checkbox";
-    checkboxElement.classList.add("form-check-input");
-    checkboxElement.checked = task.is_done;
-    checkboxElement.addEventListener("change", taskToggleHandler);
-    liElement.prepend(checkboxElement);
+  const buttonEditElement = document.createElement("button");
+  buttonEditElement.type = "button";
+  buttonEditElement.classList.add("btn", "btn-secondary", "btn-sm", "ms-2");
+  buttonEditElement.innerText = "Editar";
+  buttonEditElement.addEventListener("click", taskEditHandler);
 
-    if (task.is_done) {
-        nameElement.classList.add("text-decoration-line-through", "text-muted");
-    }
-    */
+  const checkboxElement = document.createElement("input");
+  checkboxElement.type = "checkbox";
+  checkboxElement.classList.add("form-check-input", "me-2");
+  checkboxElement.checked = task.is_done;
+  checkboxElement.addEventListener("change", taskToggleHandler);
+  liElement.prepend(checkboxElement);
 
-  // TODO (TF): Adicionar botão Excluir
-  /*
-    const buttonDeleteElement = document.createElement("button");
-    buttonDeleteElement.classList.add("btn", "btn-danger", "btn-sm");
-    buttonDeleteElement.innerText = "Excluir";
-    buttonDeleteElement.addEventListener("click", taskDeleteHandler);
-    liElement.append(buttonDeleteElement);
-    */
+  if (task.is_done) {
+    nameElement.classList.add("text-decoration-line-through", "text-muted");
+  }
+
+  const buttonDeleteElement = document.createElement("button");
+  buttonDeleteElement.type = "button";
+  buttonDeleteElement.classList.add("btn", "btn-danger", "btn-sm", "ms-2");
+  buttonDeleteElement.innerText = "Excluir";
+  buttonDeleteElement.addEventListener("click", taskDeleteHandler);
+  liElement.append(buttonEditElement, buttonDeleteElement);
 
   return liElement;
 }
