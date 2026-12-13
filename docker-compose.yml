@@ -247,6 +247,7 @@ services:
     volumes:
       - public-volume:/var/www
       - ./aulas:/var/www/aulas
+      - ./docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template   # config em bind mount: editar e recriar, sem rebuild
       - ./src/logs/nginx:/var/log/nginx
     depends_on:
       - nodeweb-container
@@ -260,7 +261,7 @@ services:
     image: nginx/nginx-prometheus-exporter:1.4.2
     restart: unless-stopped
     command:
-      - --nginx.scrape-uri=http://nginx-container:${NGINX_PORT}/stub_status
+      - --nginx.scrape-uri=http://nginx-container:8081/stub_status
     depends_on:
       - nginx-container
     networks:

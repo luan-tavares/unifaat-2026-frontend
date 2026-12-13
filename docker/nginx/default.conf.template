@@ -1,5 +1,20 @@
 # Servidores WebSocket (réplicas): o nginx distribui as CONEXÕES entre eles. O Docker devolve o IP de cada
 # réplica de nodewebsocket_host; o nginx resolve o nome na subida (réplica nova: nginx -s reload).
+# Server interno só para o stub_status: a porta 8081 NÃO é publicada no compose, então só quem está na
+# edge-network (o nginx-exporter) alcança. O IP não serve de filtro: o Docker repassa a porta publicada
+# com um IP da própria rede interna
+server {
+    listen 8081;
+
+    location = /stub_status {
+        stub_status; # conexões ativas, lendo/escrevendo/esperando e total de requisições
+    }
+
+    location / {
+        return 404;
+    }
+}
+
 upstream websocket_servers {
     # ip_hash;  # sticky: só é preciso se o client usar polling; em sala de aula todos saem pelo mesmo IP
     server nodewebsocket_host:3001;
@@ -19,12 +34,9 @@ server {
         return 404;
     }
 
-    # stub_status: conexões e requisições do nginx, lidas pelo nginx-exporter. Só a rede interna do Docker
-    # alcança; quem vem de fora (navegador pela porta publicada, rede do host) leva 403
+    # /stub_status é do nginx-exporter: de fora (pela porta publicada) devolve 404; ele lê no server interno abaixo
     location = /stub_status {
-        stub_status;
-        allow 172.16.0.0/12; # redes bridge criadas pelo Docker Compose
-        deny all;
+        return 404;
     }
 
     location / {
