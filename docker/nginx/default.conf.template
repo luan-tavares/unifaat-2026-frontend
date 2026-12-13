@@ -19,6 +19,14 @@ server {
         return 404;
     }
 
+    # stub_status: conexões e requisições do nginx, lidas pelo nginx-exporter. Só a rede interna do Docker
+    # alcança; quem vem de fora (navegador pela porta publicada, rede do host) leva 403
+    location = /stub_status {
+        stub_status;
+        allow 172.16.0.0/12; # redes bridge criadas pelo Docker Compose
+        deny all;
+    }
+
     location / {
         autoindex on; # Mostra índice de arquivos se não encontrar o index
         try_files $uri.html $uri $uri/ @node; # Procura o arquivo estático => procura o diretório estático => senao vai para o bloco @node
