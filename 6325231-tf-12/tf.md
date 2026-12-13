@@ -13,11 +13,19 @@ Por que o servidor não tem IA: o servidor MCP é passivo; ele só responde `too
 - **Vaga:** `Busca mensagens.`
 - **Completa:** a `DESCRIPTION` de `src/app/Tools/BuscarMensagensTool.js` (o que faz, quando usar com palavras-chave, o que retorna, o que não faz e os argumentos).
 
+Harness: Claude Code, conectado com `claude mcp add --transport http unifaat http://localhost:3003/mcp`. Para cada versão troquei a `description` no código e reiniciei o `nodemcp` (`docker compose restart nodemcp-container`); conferi no `tools/list` que a description servida era a esperada. Nenhuma pergunta cita o nome da Tool.
+
 | Pergunta | Description vaga | Description completa |
 | -------- | ---------------- | -------------------- |
-| TODO     | TODO             | TODO                 |
+| alguém comentou sobre redis? (deveria: `buscar_mensagens`) | `buscar_mensagens` ✅ | `buscar_mensagens` ✅ |
+| procura o que falaram de prova (deveria: `buscar_mensagens`) | `buscar_mensagens` + `ultimas_mensagens` ⚠️ (chamou uma Tool a mais) | `buscar_mensagens` ✅ |
+| o pessoal do chat disse alguma coisa sobre docker? (deveria: `buscar_mensagens`) | `buscar_mensagens` ✅ | `buscar_mensagens` ✅ |
+| o que a turma mandou por último no chat? (deveria: `ultimas_mensagens`) | `ultimas_mensagens` ✅ | `ultimas_mensagens` ✅ |
+| qual a capital da França? (deveria: nenhuma) | nenhuma ✅ | nenhuma ✅ |
+
+Conclusão: com a description vaga a IA acertou quase tudo porque o **nome** `buscar_mensagens` já ajuda muito e as outras Tools têm descriptions boas (por eliminação ela sabe que `ultimas_mensagens` não filtra por assunto). Mas em "procura o que falaram de prova" ela ficou insegura e chamou também a `ultimas_mensagens`, gastando uma chamada a mais: "Busca mensagens." não diz que a busca é por palavra dentro do texto nem o que devolve. Com a completa (o que faz, quando usar com palavras-chave como "falou", "comentou", "procura", o que retorna e o que **não** faz, apontando para `ultimas_mensagens`), ela escolheu uma única Tool certa nas 5 perguntas.
 
 ## Prints
 
-- `tools-list.png`: TODO
-- `buscar-mensagens.png`: TODO
+- `tools-list.png`: o Claude Code conectado ao `unifaat` listando as 6 Tools (as 5 da aula + `buscar_mensagens`)
+- `buscar-mensagens.png`: a pergunta "alguém comentou sobre docker no chat da turma?" respondida com a chamada `buscar_mensagens({"termo": "docker"})` visível
