@@ -1,21 +1,24 @@
 import { createEvent } from '../../../utils/event.js'
+import { resolveRoom } from '../../../utils/chatRooms.js'
 
-/**
- * Chat: o client emite chat:message pelo túnel WebSocket.
- * O Event NÃO entrega nada na tela: só publica no exchange; cada servidor websocket recebe a cópia
- * na sua fila dinâmica e faz o io.emit para os clients dele (inclusive o autor).
- */
+const MAX_TEXT_LENGTH = 500
+
 export default createEvent({
     name: 'chat:message',
     handle: async (payload, context) => {
         const text = String(payload?.text ?? '').trim()
-
         if (!text) {
             return
         }
 
-        const name = String(payload?.name ?? '').trim() || 'anônimo'
+        const name = String(payload?.name ?? context.socket.data.name ?? '').trim() || 'anônimo'
+        const room = resolveRoom(payload?.room ?? context.socket.data.room)
 
-        await context.notify('chat:message', { name, text: text.slice(0, 500), sentAt: Date.now() })
+        await context.notify('chat:message', {
+            name,
+            room,
+            text: text.slice(0, MAX_TEXT_LENGTH),
+            sentAt: Date.now()
+        })
     }
 })
