@@ -65,3 +65,25 @@ export interface AuthCheckResult {
   authenticated: boolean;
   idUser?: number;
 }
+
+// ── Busca de usuários (Elasticsearch) ───────────────────────
+
+export type UserSearchField =
+  | "name"
+  | "email"
+  | "job_title"
+  | "city"
+  | "state"
+  | "bio";
+
+export interface UserSearchFilters {
+  name?: string;
+  email?: string;
+  job_title?: string;
+  bio?: string;
+  city?: string;
+  state?: string;
+  is_active?: boolean;
+}
+
+export type UsersSearchResponse = PaginatedResponse<User>;

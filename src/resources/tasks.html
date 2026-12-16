@@ -9,31 +9,71 @@
   <link rel="stylesheet" href="./css/app.css">
   <script type="module" src="./js/app.ts"></script>
   <script type="module" src="./js/pages/tasks.ts"></script>
-<script type="module" src="./js/teste.ts"></script>
+  <script type="module" src="./js/teste.ts"></script>
 </head>
 
 <body class="d-flex flex-column min-vh-100 bg-light">
-
   <header class="bg-primary text-white d-flex justify-content-between align-items-center py-4 px-4 shadow-sm">
     <h1 class="h3 m-0">Minhas Tarefas</h1>
     <button id="logout-btn" class="btn btn-light btn-sm">Sair</button>
   </header>
 
   <main class="container flex-grow-1 py-5 d-flex flex-column flex-lg-row gap-4">
-
     <section id="tasks-container" class="card shadow-sm p-4 flex-grow-1"></section>
 
     <section id="add-task-section" class="card shadow-sm p-4 d-flex flex-column gap-2 text-center">
       <h5>Nova Tarefa</h5>
       <input type="text" id="task-input" class="form-control" placeholder="Digite a tarefa..." />
       <button id="add-task-btn" class="btn btn-primary" type="button">Adicionar</button>
+      <hr class="my-2" />
+      <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#assign-task-modal">
+        Nova tarefa para outro usuário
+      </button>
+      <div id="assign-task-feedback" class="alert alert-success small py-2 px-3 mb-0 d-none" role="status"></div>
     </section>
-
   </main>
+
+  <div class="modal fade" id="assign-task-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Nova tarefa para outro usuário</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+        </div>
+        <div class="modal-body d-flex flex-column gap-3">
+          <div id="assign-modal-feedback" class="alert alert-danger py-2 px-3 mb-0 d-none" role="alert"></div>
+          <div>
+            <label for="assign-task-name" class="form-label fw-semibold">Nome da tarefa</label>
+            <input type="text" id="assign-task-name" class="form-control" placeholder="Ex.: Revisar o PR" />
+          </div>
+          <div>
+            <label for="assign-search-value" class="form-label fw-semibold">Buscar usuário</label>
+            <div class="input-group">
+              <select id="assign-search-field" class="form-select" style="max-width: 150px;">
+                <option value="name">Nome</option>
+                <option value="email">E-mail</option>
+                <option value="job_title">Cargo</option>
+                <option value="city">Cidade</option>
+                <option value="state">UF</option>
+                <option value="bio">Bio</option>
+              </select>
+              <input type="text" id="assign-search-value" class="form-control" placeholder="Digite o termo de busca..." />
+              <button type="button" id="assign-search-btn" class="btn btn-primary">Buscar</button>
+            </div>
+          </div>
+          <div id="assign-selected-user" class="alert alert-info py-2 px-3 mb-0 d-none"></div>
+          <div id="assign-search-results" class="d-flex flex-column gap-2"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="assign-modal-cancel" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="button" id="assign-task-submit" class="btn btn-success" disabled>Criar tarefa</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <footer class="bg-primary text-white text-center py-3 mt-auto">
     <div class="small">Frontend 2026.2</div>
   </footer>
 </body>
-
 </html>
